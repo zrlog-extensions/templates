@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ZrLog · Live preview</title>
+<style>
+    body { margin: 0 }
+    iframe { display: block; width: 100%; height: 100dvh; border: 0 }
+    aside { position: fixed; inset: auto 1rem 1rem; margin: auto; width: fit-content; max-width: 85%;
+        padding: .7rem 1rem; font: 15px/1.5 system-ui; background: #392919; color: #fff3dc; border-radius: .5rem }
+</style>
+<iframe title="ZrLog" src="/"></iframe>
+<aside role="status" hidden></aside>
+<script>
+    const frame = document.querySelector("iframe");
+    const warning = document.querySelector("aside");
+    warning.textContent = navigator.language.startsWith("zh")
+        ? "主题或配置校验失败，请检查终端提示。修正后将自动刷新。"
+        : "Theme or settings invalid. Check the terminal. Preview resumes after correction.";
+    let revision, timer;
+    async function poll() {
+        try {
+            const response = await fetch("theme-revision.json?t=" + Date.now(), {cache:"no-store"});
+            if (!response.ok) return;
+            const {revision:next, ready, valid, title} = await response.json();
+            if (!/^[a-f0-9-]{36}$/.test(next)) return;
+            warning.hidden = valid;
+            if (!valid) {
+                clearTimeout(timer);
+                revision = next;
+                return;
+            }
+            document.title = title + " · ZrLog";
+            if (revision && revision !== next) {
+                clearTimeout(timer);
+                timer = setTimeout(() => {
+                    try {
+                        const page = frame.contentWindow;
+                        const top = page.scrollY;
+                        frame.addEventListener("load", async () => {
+                            try {
+                                const links = page.document.querySelectorAll('link[rel="stylesheet"]');
+                                await Promise.all(Array.from(links, link => {
+                                    const url = new URL(link.href);
+                                    if (url.origin !== location.origin) return;
+                                    url.searchParams.set("preview", next);
+                                    return new Promise(resolve => {
+                                        link.onload = link.onerror = resolve;
+                                        link.href = url.href;
+                                    });
+                                }));
+                                page.scrollTo(0, top);
+                            } catch { /* navigated off site */ }
+                        }, {once:true});
+                        page.location.reload();
+                    } catch { /* leave external pages alone */ }
+                }, Math.max(350, (Number(ready) || 0) - Date.now()));
+            }
+            revision = next;
+        } catch {
+            // The preview process can restart while a tab stays open.
+        } finally {
+            setTimeout(poll, 650);
+        }
+    }
+    poll();
+</script>
+</html>

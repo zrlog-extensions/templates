@@ -1,4 +1,6 @@
 import com.google.gson.Gson;
+import com.google.gson.JsonObject;
+import com.zrlog.util.I18nUtil;
 import com.hibegin.common.dao.DataSourceWrapper;
 import com.hibegin.common.util.http.handle.CloseResponseHandle;
 import com.hibegin.http.HttpMethod;
@@ -27,6 +29,8 @@ import java.net.http.HttpHeaders;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.concurrent.ConcurrentHashMap;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
@@ -64,6 +68,7 @@ public class PreviewApplication {
         }
         InstallConfigVO install = GSON.fromJson(Files.readString(fixtures.resolve("install.json")), InstallConfigVO.class);
         install.getAppendWebsite().put("host", "127.0.0.1:" + port);
+        install.getAppendWebsite().put("language", System.getProperty("preview.language", "zh_CN"));
         install.getConfigMsg().setPassword(java.util.UUID.randomUUID().toString());
         InstallConstants.installConfig = new DefaultInstallConfig() {
             @Override public String defaultTemplatePath() { return theme; }
@@ -78,6 +83,7 @@ public class PreviewApplication {
         PreviewConfig config = new PreviewConfig(port);
         Constants.zrLogConfig = config;
         content = GSON.fromJson(Files.readString(fixtures.resolve("content.json")), ReviewContent.class);
+        if (Boolean.getBoolean("preview.longform")) extendArticle(content.articles.get(0));
         if (empty) {
             content.articles.clear();
             content.comments.clear();
@@ -90,8 +96,82 @@ public class PreviewApplication {
         Map<String, Object> settings = GSON.fromJson(Files.readString(Path.of(args[6])), Map.class);
         new WebSite().updateTemplateConfigMap(theme, settings);
         config.getCacheService().refreshInitData();
+        Path live = Path.of(args[6]).resolveSibling("live.json");
+        if (Files.exists(live)) {
+            watchPreview(live, root.resolve("static/attached/theme-revision.json"), config, theme, settings);
+        }
         System.out.println("Preview ready: http://127.0.0.1:" + port + "/ (" + theme + ")");
         new WebServerBuilder.Builder().config(config).build().start();
+    }
+
+    private static void watchPreview(Path input, Path revision, PreviewConfig config, String theme,
+                                     Map<String, Object> initial) {
+        // The locked runtime merges language keys on each request. Save its original defaults
+        // before the first request so deleting a translation removes the previous override.
+        var defaults = new ConcurrentHashMap<String, Map<String, Object>>();
+        I18nUtil.getI18nVOCache().getBlog().forEach((k, v) -> defaults.put(k, new ConcurrentHashMap<>(v)));
+        Thread watcher = new Thread(() -> {
+            String last = "";
+            var applied = initial;
+            while (!Thread.currentThread().isInterrupted()) {
+                try {
+                    String raw = Files.readString(input);
+                    if (!raw.equals(last)) {
+                        JsonObject state = GSON.fromJson(raw, JsonObject.class);
+                        var settings = state.remove("settings");
+                        if (state.get("valid").getAsBoolean()) {
+                            @SuppressWarnings("unchecked")
+                            Map<String, Object> values = GSON.fromJson(settings, Map.class);
+                            if (!values.equals(applied)) {
+                                new WebSite().updateTemplateConfigMap(theme, values);
+                                config.getCacheService().refreshInitData();
+                                applied = values;
+                            }
+                            var resources = new ConcurrentHashMap<String, Map<String, Object>>();
+                            defaults.forEach((k, v) -> resources.put(k, new ConcurrentHashMap<>(v)));
+                            I18nUtil.getI18nVOCache().setBlog(resources);
+                        }
+                        Path temporary = revision.resolveSibling("theme-revision.tmp");
+                        Files.writeString(temporary, state.toString());
+                        Files.move(temporary, revision, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                        last = raw;
+                    }
+                } catch (Exception error) {
+                    System.err.println("Preview refresh failed: " + error.getMessage());
+                }
+                try { Thread.sleep(200); }
+                catch (InterruptedException stopped) { return; }
+            }
+        }, "preview-settings");
+        watcher.setDaemon(true);
+        watcher.start();
+    }
+
+    private static void extendArticle(ReviewArticle article) {
+        String paragraph = "从图书馆沿河步行，穿过窄桥，转角就是旧车站。沿途的站牌同时标着中文和英文。"
+                + "Take the riverside path from the library to the old station. ";
+        String code = "notes/".repeat(32) + "index.md";
+        StringBuilder html = new StringBuilder(article.content);
+        StringBuilder markdown = new StringBuilder(article.markdown);
+        StringBuilder plain = new StringBuilder(article.plainContent);
+        for (int i = 1; i <= 100; i++) {
+            String title = "行走笔记 · Field notes " + i;
+            html.append("<h2 id=\"chapter-").append(i).append("\">").append(title).append("</h2>");
+            markdown.append("\n\n## ").append(title).append("\n\n");
+            plain.append('\n').append(title);
+            for (int j = 0; j < 4; j++) {
+                String text = paragraph.repeat(3);
+                html.append("<p>").append(text).append("</p>");
+                markdown.append(text).append("\n\n");
+                plain.append('\n').append(text);
+            }
+            html.append("<pre><code>").append(code).append("</code></pre>");
+            markdown.append("~~~text\n").append(code).append("\n~~~\n");
+            plain.append('\n').append(code);
+        }
+        article.content = html.toString();
+        article.markdown = markdown.toString();
+        article.plainContent = plain.toString();
     }
 
     private static class PreviewConfig extends ZrLogConfig {

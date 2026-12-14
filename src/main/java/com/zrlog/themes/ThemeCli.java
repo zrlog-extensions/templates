@@ -39,11 +39,18 @@ public class ThemeCli implements Runnable {
         @Parameters(index = "0") Path source;
         @Option(names = "--port", defaultValue = "7080") int port;
         @Option(names = "--empty") boolean empty;
+        @Option(names = "--live", description = "Refresh the local preview when a directory changes") boolean live;
+        @Option(names = "--longform", description = "Extend the first article with 100 chapters") boolean longform;
+        enum Language { zh_CN, en_US }
+        @Option(names = "--language", defaultValue = "zh_CN") Language language;
         enum Comments { fixture, empty }
         @Option(names = "--comments", defaultValue = "fixture") Comments comments;
         @Option(names = "--settings") Path settings;
         @Option(names = "--id", description = "Theme ID when the checkout directory has a different name") String id;
-        public Integer call() throws Exception { return PreviewRuntime.run(root(), source, port, empty, comments == Comments.fixture, settings, id); }
+        public Integer call() throws Exception {
+            return PreviewRuntime.run(root(), source, port, empty, comments == Comments.fixture,
+                    settings, id, live, longform, language.name());
+        }
     }
     @Command(name = "smoke", mixinStandardHelpOptions = true, description = "Verify local preview routes, HTML and referenced assets")
     static class Smoke implements Callable<Integer> {

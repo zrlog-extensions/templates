@@ -44,6 +44,8 @@ bin/theme preview ../template-signal-notes
 
 访问 **http://127.0.0.1:7080**，修改 FTL/CSS/JS 后刷新页面。预览使用经 SHA-256 校验的官方 ZrLog 3.9.2，通过真实安装链路创建独立 SQLite 数据库，并载入固定文章、分类、标签和评论夹具。退出后清理临时站点；真实评论插件和管理后台不包含在预览中。
 
+在目录预览命令末尾加上 `--live`，打开 `/attached/theme-live.html` 即可跟随模板、样式、语言和配置刷新。`--settings` 指向主题目录外的 JSON 文件，`--longform` 提供百章长文。示例见[开发预览说明](preview/README.md)。
+
 以上命令使用当前工具版本。复现某个主题的 CI 时，按该仓库 README 检出 `toolkit.lock.json` 中固定的工具提交。
 
 在 `templates` 目录中创建新主题或验证安装包：

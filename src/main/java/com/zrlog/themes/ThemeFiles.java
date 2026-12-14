@@ -82,6 +82,11 @@ final class ThemeFiles {
 
     static Theme check(Path source) throws IOException {
         Theme theme = files(source);
+        validate(source, theme);
+        return theme;
+    }
+
+    private static void validate(Path source, Theme theme) throws IOException {
         Set<String> available = new HashSet<>();
         theme.files.forEach(p -> available.add(entryName(p)));
         for (String name : List.of("index.ftl", "page.ftl", "detail.ftl", "404.ftl", "language/i18n_zh_CN.properties", "language/i18n_en_US.properties")) {
@@ -101,6 +106,11 @@ final class ThemeFiles {
             }
         }
         for (Path path : theme.files) {
+            if (path.getName(0).toString().equals("language") && path.toString().endsWith(".properties")) {
+                try (var input = Files.newInputStream(source.resolve(path))) {
+                    new Properties().load(input);
+                }
+            }
             if (!path.toString().endsWith(".ftl")) continue;
             var matcher = INCLUDE.matcher(Files.readString(source.resolve(path)));
             while (matcher.find()) {
@@ -111,7 +121,6 @@ final class ThemeFiles {
                 require(!target.isAbsolute() && !normalized.startsWith("../") && available.contains(normalized), "Missing packaged include: " + path + ": " + include);
             }
         }
-        return theme;
     }
 
     static Path pack(Path source, Path output) throws Exception {
@@ -182,12 +191,21 @@ final class ThemeFiles {
     }
 
     static Map<Path, String> sync(Path source, Path destination, Map<Path, String> previous) throws IOException {
+        return sync(source, destination, previous, files(source), false);
+    }
+
+    static Map<Path, String> sync(Path source, Path destination, Map<Path, String> previous, Theme theme,
+                                  boolean validateChanges) throws IOException {
         Map<Path, String> current = new HashMap<>();
-        for (Path path : files(source).files) {
+        for (Path path : theme.files) {
             var stat = Files.readAttributes(source.resolve(path), BasicFileAttributes.class);
             String signature = stat.lastModifiedTime() + ":" + stat.size();
             current.put(path, signature);
-            if (!signature.equals(previous.get(path))) {
+        }
+        if (current.equals(previous)) return previous;
+        if (validateChanges) validate(source, theme);
+        for (Path path : theme.files) {
+            if (!current.get(path).equals(previous.get(path))) {
                 Path target = destination.resolve(path);
                 Files.createDirectories(target.getParent());
                 Files.copy(source.resolve(path), target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.COPY_ATTRIBUTES);

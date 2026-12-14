@@ -18,6 +18,15 @@ class ThemeFilesTest {
     @TempDir Path temp;
     Path source;
 
+    @Test void livePreviewWaitsForTemplateChangesOnly() {
+        Path template = Path.of("detail.ftl"), sheet = Path.of("css/style.css");
+        var before = Map.of(template, "old", sheet, "v1");
+        assertFalse(PreviewRuntime.templatesChanged(before, Map.of(template, "old", sheet, "v2")));
+        assertTrue(PreviewRuntime.templatesChanged(before, Map.of(template, "new", sheet, "v1")));
+        assertTrue(PreviewRuntime.templatesChanged(before, Map.of(sheet, "v1")));
+        assertTrue(PreviewRuntime.templatesChanged(Map.of(), before));
+    }
+
     @BeforeEach void prepare() throws Exception {
         source = temp.resolve("template-example");
         ThemeFiles.copyTree(Path.of("starter"), source);
@@ -81,6 +90,46 @@ class ThemeFilesTest {
         Files.writeString(temp.resolve("preview/runtime.lock.json"), "{\"url\":\"https://example.invalid/runtime.zip\",\"sha256\":\"bad\"}");
         Files.writeString(cache.resolve("runtime.zip"), "corrupt");
         assertThrows(IllegalArgumentException.class, () -> PreviewRuntime.download(temp));
+    }
+
+    @Test void liveConfigTracksAddedAndRemovedKeys() throws Exception {
+        Path values = Files.writeString(temp.resolve("values.json"), "{\"caption\":\"Light\"}");
+        assertThrows(IllegalArgumentException.class, () -> PreviewRuntime.readSettings(source, values));
+        Path schema = source.resolve("setting/config-form.json");
+        Files.writeString(schema, "{\"caption\":{\"label\":\"Photo\",\"type\":\"text\"}}");
+        var state = PreviewRuntime.readSettings(source, values);
+        assertEquals("Light", state.get("caption").getAsString());
+        Path live = temp.resolve("live.json");
+        PreviewRuntime.publish(live, ThemeFiles.check(source), state, 123);
+        var first = ThemeFiles.json(live);
+        assertEquals(state, first.get("settings"));
+        assertEquals(123, first.get("ready").getAsInt());
+        Files.delete(schema);
+        assertThrows(IllegalArgumentException.class, () -> PreviewRuntime.readSettings(source, values));
+        PreviewRuntime.publish(live, null, null, 0);
+        var error = ThemeFiles.json(live);
+        assertFalse(error.get("valid").getAsBoolean());
+        assertFalse(error.has("settings"));
+        assertNotEquals(first.get("revision"), error.get("revision"));
+        Files.writeString(values, "{}");
+        assertTrue(PreviewRuntime.readSettings(source, values).isEmpty());
+    }
+
+    @Test void badTranslationDoesNotPublishOtherPendingEdits() throws Exception {
+        Path destination = temp.resolve("site");
+        var previous = ThemeFiles.sync(source, destination, Map.of());
+        Path css = Path.of("css/style.css");
+        String original = Files.readString(destination.resolve(css));
+        Files.writeString(source.resolve(css), "p {color: black}");
+        Path language = source.resolve("language/i18n_en_US.properties");
+        Files.writeString(language, "navigation=\\uNOPE");
+        assertThrows(IllegalArgumentException.class, () ->
+                ThemeFiles.sync(source, destination, previous, ThemeFiles.files(source), true));
+        assertEquals(original, Files.readString(destination.resolve(css)));
+        Files.writeString(language, "navigation=Overview");
+        var current = ThemeFiles.sync(source, destination, previous, ThemeFiles.files(source), true);
+        assertEquals("p {color: black}", Files.readString(destination.resolve(css)));
+        assertSame(current, ThemeFiles.sync(source, destination, current, ThemeFiles.files(source), true));
     }
 
     @Test void previewSyncHandlesAddChangeAndRemove() throws Exception {
